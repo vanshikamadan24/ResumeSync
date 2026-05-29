@@ -1,0 +1,699 @@
+import streamlit as st
+import tempfile
+import requests
+
+from utils.parser import extract_resume_text
+from utils.ats_score import calculate_ats_score
+from utils.llm_analyzer import analyze_resume
+
+# =========================================================
+# PAGE CONFIG
+# =========================================================
+
+st.set_page_config(
+    page_title="ResumeSync",
+    page_icon="🔵",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# =========================================================
+# CUSTOM CSS
+# =========================================================
+
+st.markdown("""
+<style>
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Serif+Display:ital@0;1&display=swap');
+
+/* ---- Base ---- */
+
+html, body, [class*="css"] {
+    font-family: 'DM Sans', sans-serif;
+    color: #0D1B2A;
+}
+
+/* ---- Page Background ---- */
+
+.main {
+    background-color: #F0F4FA;
+}
+
+/* ---- Sidebar ---- */
+
+section[data-testid="stSidebar"] {
+    background-color: #1B3A6B;
+    border-right: 1px solid #163060;
+}
+
+section[data-testid="stSidebar"] .stMarkdown h1 {
+    font-family: 'DM Serif Display', serif;
+    font-size: 22px;
+    font-weight: 400;
+    color: #FFFFFF;
+    letter-spacing: -0.3px;
+    margin-bottom: 24px;
+}
+
+section[data-testid="stSidebar"] .stMarkdown h3 {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: #FFFFFF;
+    margin-top: 20px;
+    margin-bottom: 8px;
+}
+
+section[data-testid="stSidebar"] .stMarkdown p,
+section[data-testid="stSidebar"] .stMarkdown li {
+    font-size: 13px;
+    color: #FFFFFF;
+    line-height: 1.65;
+}
+
+section[data-testid="stSidebar"] hr {
+    border: none;
+    border-top: 1px solid #2D528F;
+    margin: 20px 0;
+}
+
+/* Sidebar input labels */
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] .stTextInput label,
+section[data-testid="stSidebar"] .stFileUploader label {
+    color: #7AAEE8 !important;
+}
+
+/* Sidebar text inputs */
+section[data-testid="stSidebar"] .stTextInput input {
+    background-color: #163060 !important;
+    border: 1px solid #2D528F !important;
+    color: #FFFFFF !important;
+}
+
+section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {
+    background-color: #163060 !important;
+    border: 1.5px dashed #2D528F !important;
+}
+
+section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] p,
+section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] span {
+    color: #C5D8F0 !important;
+}
+
+/* ---- Main Container ---- */
+
+.block-container {
+    padding-top: 3rem;
+    padding-left: 4rem;
+    padding-right: 4rem;
+    max-width: 1080px;
+}
+
+/* ---- Hero ---- */
+
+.hero-eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: #1565C0;
+    margin-bottom: 12px;
+}
+
+.hero-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 58px;
+    font-weight: 400;
+    color: #0D1B2A;
+    line-height: 1.08;
+    letter-spacing: -1.5px;
+    margin-bottom: 16px;
+}
+
+.hero-title em {
+    font-style: italic;
+    color: #1565C0;
+}
+
+.hero-subtitle {
+    font-size: 16px;
+    color: #2C4A6E;
+    line-height: 1.7;
+    margin-bottom: 40px;
+    max-width: 560px;
+    font-weight: 300;
+}
+
+.hero-divider {
+    height: 1px;
+    background: #B8CCE8;
+    margin: 32px 0;
+}
+
+/* ---- Primary Button ---- */
+
+.stButton > button {
+    background-color: #1565C0 !important;
+    color: #FFFFFF !important;
+    border: none !important;
+    border-radius: 6px !important;
+    font-family: 'DM Sans', sans-serif !important;
+    font-size: 14px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.2px !important;
+    padding: 0.65em 1.8em !important;
+    height: auto !important;
+    transition: background 0.15s ease !important;
+}
+
+.stButton > button:hover {
+    background-color: #0D47A1 !important;
+}
+
+/* ---- Text Area ---- */
+
+.stTextArea textarea {
+    border-radius: 6px !important;
+    border: 1px solid #90B4D8 !important;
+    background-color: #FFFFFF !important;
+    font-family: 'DM Sans', sans-serif !important;
+    font-size: 14px !important;
+    color: #0D1B2A !important;
+    line-height: 1.65 !important;
+}
+
+.stTextArea textarea:focus {
+    border-color: #1565C0 !important;
+    box-shadow: 0 0 0 2px rgba(21,101,192,0.15) !important;
+}
+
+.stTextArea label {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.8px !important;
+    text-transform: uppercase !important;
+    color: #2C4A6E !important;
+}
+
+/* ---- Text Input ---- */
+
+.stTextInput input {
+    border-radius: 6px !important;
+    border: 1px solid #90B4D8 !important;
+    font-family: 'DM Sans', sans-serif !important;
+    font-size: 14px !important;
+    color: #0D1B2A !important;
+}
+
+.stTextInput input:focus {
+    border-color: #1565C0 !important;
+    box-shadow: 0 0 0 2px rgba(21,101,192,0.15) !important;
+}
+
+.stTextInput label {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.8px !important;
+    text-transform: uppercase !important;
+    color: #2C4A6E !important;
+}
+
+/* ---- File Uploader ---- */
+
+.stFileUploader label {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.8px !important;
+    text-transform: uppercase !important;
+    color: #2C4A6E !important;
+}
+
+[data-testid="stFileUploaderDropzone"] {
+    border: 1.5px dashed #90B4D8 !important;
+    border-radius: 6px !important;
+    background-color: #FFFFFF !important;
+}
+
+/* ---- Tabs ---- */
+
+.stTabs [data-baseweb="tab-list"] {
+    gap: 0px;
+    border-bottom: 1px solid #B8CCE8;
+    background: transparent;
+}
+
+.stTabs [data-baseweb="tab"] {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    color: #4A7BAF;
+    letter-spacing: 0.2px;
+    padding: 10px 20px;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+}
+
+.stTabs [aria-selected="true"] {
+    color: #1565C0 !important;
+    border-bottom: 2px solid #1565C0 !important;
+    background: transparent !important;
+}
+
+/* ---- Metric ---- */
+
+[data-testid="stMetric"] {
+    background: #FFFFFF;
+    border: 1px solid #B8CCE8;
+    border-radius: 8px;
+    padding: 20px 22px !important;
+}
+
+[data-testid="stMetricLabel"] {
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    letter-spacing: 1px !important;
+    text-transform: uppercase !important;
+    color: #2C4A6E !important;
+}
+
+[data-testid="stMetricValue"] {
+    font-family: 'DM Serif Display', serif !important;
+    font-size: 42px !important;
+    font-weight: 400 !important;
+    color: #1565C0 !important;
+    letter-spacing: -1px !important;
+}
+
+/* ---- Info Box ---- */
+
+[data-testid="stInfo"] {
+    background-color: #E3EEF9 !important;
+    border: 1px solid #90B4D8 !important;
+    border-left: 3px solid #1565C0 !important;
+    border-radius: 0 6px 6px 0 !important;
+    color: #0D1B2A !important;
+    font-size: 13px !important;
+    line-height: 1.65 !important;
+}
+
+/* ---- Containers with border ---- */
+
+[data-testid="stVerticalBlockBorderWrapper"] > div {
+    border: 1px solid #B8CCE8 !important;
+    border-radius: 8px !important;
+    background-color: #FFFFFF !important;
+}
+
+/* ---- Subheader / headings ---- */
+
+.stMarkdown h2, h2 {
+    font-family: 'DM Serif Display', serif;
+    font-size: 24px;
+    font-weight: 400;
+    color: #0D1B2A;
+    letter-spacing: -0.4px;
+    margin-bottom: 16px;
+}
+
+.stMarkdown h3, h3 {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    color: #0D1B2A;
+}
+
+/* Ensure all body markdown text is dark and readable */
+.stMarkdown p, .stMarkdown li, .stMarkdown span {
+    color: #0D1B2A !important;
+}
+
+/* ---- Progress Bar ---- */
+
+.stProgress > div > div {
+    background-color: #1565C0 !important;
+    border-radius: 2px !important;
+    height: 3px !important;
+}
+
+.stProgress > div {
+    background-color: #B8CCE8 !important;
+    border-radius: 2px !important;
+    height: 3px !important;
+}
+
+/* ---- Spinner ---- */
+
+.stSpinner > div {
+    border-top-color: #1565C0 !important;
+}
+
+/* ---- Chat Box ---- */
+
+.chat-box {
+    background: #FFFFFF;
+    border: 1px solid #B8CCE8;
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin-top: 14px;
+    font-size: 14px;
+    line-height: 1.7;
+    color: #0D1B2A;
+}
+
+.chat-box strong {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: #2C4A6E;
+    display: block;
+    margin-bottom: 10px;
+}
+
+/* ---- Warnings ---- */
+
+[data-testid="stAlert"] {
+    border-radius: 6px !important;
+    font-size: 13px !important;
+}
+
+/* ---- Hide Footer ---- */
+
+footer {
+    visibility: hidden;
+}
+
+/* ---- Hide Streamlit menu ---- */
+
+#MainMenu {
+    visibility: hidden;
+}
+
+</style>
+""", unsafe_allow_html=True)
+
+# =========================================================
+# SIDEBAR
+# =========================================================
+
+st.sidebar.markdown("# ResumeSync")
+
+st.sidebar.markdown("### Settings")
+
+api_key = st.sidebar.text_input(
+    "OpenRouter API Key",
+    type="password"
+)
+
+uploaded_file = st.sidebar.file_uploader(
+    "Upload Resume PDF",
+    type=["pdf"]
+)
+
+st.sidebar.markdown("---")
+
+st.sidebar.markdown("""
+### Vanshika Madan
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/vanshika-madan-vm2409)
+[![GitHub](https://img.shields.io/badge/GitHub-FFFFFF?style=flat&logo=github&logoColor=black)](https://github.com/vanshikamadan24)
+""")
+
+# =========================================================
+# HERO SECTION
+# =========================================================
+
+st.markdown("""
+<div class="hero-eyebrow">Resume Intelligence</div>
+<div class="hero-title">Resume Analysis<br><em>Made Simple.</em></div>
+<div class="hero-subtitle">
+Paste a job description, upload your resume, and get a semantic ATS score with AI-powered suggestions to help you stand out.
+</div>
+<div class="hero-divider"></div>
+""", unsafe_allow_html=True)
+
+# =========================================================
+# JOB DESCRIPTION
+# =========================================================
+
+job_description = st.text_area(
+    "Paste Job Description",
+    height=250
+)
+
+# =========================================================
+# SESSION STATE
+# =========================================================
+
+if "resume_text" not in st.session_state:
+    st.session_state.resume_text = ""
+
+if "job_description" not in st.session_state:
+    st.session_state.job_description = ""
+
+# =========================================================
+# ANALYZE BUTTON
+# =========================================================
+
+if st.button("Generate Analysis"):
+
+    if not api_key:
+        st.warning("Please enter your OpenRouter API key.")
+
+    elif not uploaded_file:
+        st.warning("Please upload a resume PDF.")
+
+    elif not job_description:
+        st.warning("Please paste a job description.")
+
+    else:
+
+        with st.spinner("Analyzing Resume..."):
+
+            # =========================================================
+            # SAVE TEMP FILE
+            # =========================================================
+
+            with tempfile.NamedTemporaryFile(
+                delete=False,
+                suffix=".pdf"
+            ) as tmp_file:
+
+                tmp_file.write(uploaded_file.read())
+
+                pdf_path = tmp_file.name
+
+            # =========================================================
+            # EXTRACT RESUME TEXT
+            # =========================================================
+
+            resume_text = extract_resume_text(pdf_path)
+
+            st.session_state.resume_text = resume_text
+            st.session_state.job_description = job_description
+
+            # =========================================================
+            # ATS SCORE
+            # =========================================================
+
+            ats_score = calculate_ats_score(
+                resume_text,
+                job_description
+            )
+
+            # =========================================================
+            # AI ANALYSIS
+            # =========================================================
+
+            analysis = analyze_resume(
+                resume_text,
+                job_description,
+                api_key
+            )
+
+        # =========================================================
+        # TABS
+        # =========================================================
+
+        tab1, tab2 = st.tabs([
+            "Analysis Report",
+            "Resume Assistant"
+        ])
+
+        # =========================================================
+        # TAB 1 — ANALYSIS REPORT
+        # =========================================================
+
+        with tab1:
+
+            # ---------------------------------------------------------
+            # SCORE STATUS
+            # ---------------------------------------------------------
+
+            if ats_score >= 80:
+                score_label = "Strong Match"
+                score_color = "green"
+
+            elif ats_score >= 60:
+                score_label = "Moderate Match"
+                score_color = "orange"
+
+            else:
+                score_label = "Needs Improvement"
+                score_color = "red"
+
+            # ---------------------------------------------------------
+            # TOP SECTION
+            # ---------------------------------------------------------
+
+            col1, col2 = st.columns([1.2, 2])
+
+            with col1:
+
+                st.metric(
+                    label="ATS Compatibility Score",
+                    value=f"{ats_score}%"
+                )
+
+                st.progress(
+                    int(ats_score)
+                )
+
+                st.markdown(
+                    f"### :{score_color}[{score_label}]"
+                )
+
+            with col2:
+
+                st.info("""
+This ATS score is calculated using semantic similarity between the resume and job description using transformer embeddings and AI-powered analysis.
+""")
+
+            st.markdown("<br>", unsafe_allow_html=True)
+
+            # ---------------------------------------------------------
+            # QUICK INSIGHTS
+            # ---------------------------------------------------------
+
+            insight1, insight2, insight3 = st.columns(3)
+
+            with insight1:
+
+                with st.container(border=True):
+
+                    st.markdown("**MATCH TYPE**")
+                    st.markdown("Semantic Similarity")
+
+            with insight2:
+
+                with st.container(border=True):
+
+                    st.markdown("**OPTIMIZATION**")
+                    st.markdown("AI-Enhanced")
+
+            with insight3:
+
+                with st.container(border=True):
+
+                    st.markdown("**ENGINE**")
+                    st.markdown("OpenRouter AI")
+
+            st.markdown("<br>", unsafe_allow_html=True)
+
+            # ---------------------------------------------------------
+            # ANALYSIS SECTION
+            # ---------------------------------------------------------
+
+            with st.container(border=True):
+
+                st.markdown("#### Analysis Report")
+                st.markdown("<hr style='border:none;border-top:1px solid #B8CCE8;margin:12px 0 20px'>", unsafe_allow_html=True)
+                st.markdown(analysis)
+
+        # =========================================================
+        # TAB 2 — CHAT ASSISTANT
+        # =========================================================
+
+        with tab2:
+
+            st.markdown("#### Ask the Resume Assistant")
+
+            user_question = st.text_input(
+                "Ask anything about your resume"
+            )
+
+            if st.button("Ask Assistant"):
+
+                if user_question:
+
+                    prompt = f"""
+You are a professional AI career assistant.
+
+Answer the user's question based on the resume and job description.
+
+RESUME:
+{st.session_state.resume_text}
+
+JOB DESCRIPTION:
+{st.session_state.job_description}
+
+QUESTION:
+{user_question}
+"""
+
+                    headers = {
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "http://localhost:8501",
+                        "X-Title": "ResumeSync"
+                    }
+
+                    payload = {
+                        "model": "openai/gpt-oss-20b:free",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": prompt
+                            }
+                        ]
+                    }
+
+                    response = requests.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers=headers,
+                        json=payload
+                    )
+
+                    result = response.json()
+
+                    if "choices" not in result:
+
+                        error_message = result.get(
+                            "error",
+                            {}
+                        ).get(
+                            "message",
+                            "Unknown OpenRouter Error"
+                        )
+
+                        st.error(error_message)
+
+                    else:
+
+                        answer = result["choices"][0]["message"]["content"]
+
+                        st.markdown(f"""
+<div class="chat-box">
+<strong>Question</strong><br><br>
+{user_question}
+</div>
+""", unsafe_allow_html=True)
+
+                        st.markdown(f"""
+<div class="chat-box">
+<strong>Assistant</strong><br><br>
+{answer}
+</div>
+""", unsafe_allow_html=True)
