@@ -6,3 +6,4 @@ langchain-community
 sentence-transformers
 scikit-learn
 requests
+faiss-cpu
