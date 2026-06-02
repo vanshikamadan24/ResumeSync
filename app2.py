@@ -3,7 +3,8 @@ import tempfile
 import requests
 
 from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_community.vectorstores import FAISS
+from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_core.messages import HumanMessage
 from utils.parser import extract_resume_text, chunk_text
 from utils.ats_score import calculate_ats_score
@@ -526,9 +527,14 @@ if st.button("Generate Analysis"):
             embeddings = get_embeddings()
             resume_chunks = chunk_text(resume_text, chunk_size=400, chunk_overlap=40)
             
-            vector_store = InMemoryVectorStore(embeddings)
             if resume_chunks:
-                vector_store.add_texts(resume_chunks)
+                vector_store = FAISS.from_texts(
+                    resume_chunks,
+                    embeddings,
+                    distance_strategy=DistanceStrategy.MAX_INNER_PRODUCT
+                )
+            else:
+                vector_store = None
             st.session_state.vector_store = vector_store
 
             # =========================================================

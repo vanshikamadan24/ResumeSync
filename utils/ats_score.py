@@ -1,6 +1,7 @@
 import numpy as np
 from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_community.vectorstores import FAISS
+from langchain_community.vectorstores.utils import DistanceStrategy
 from utils.parser import chunk_text
 
 # ---------------------------------------------------------
@@ -15,13 +16,16 @@ def calculate_ats_score(
     if embeddings is None:
         embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
-    # 1. Chunk resume and index in InMemoryVectorStore
+    # 1. Chunk resume and index in FAISS
     resume_chunks = chunk_text(resume_text, chunk_size=400, chunk_overlap=40)
     if not resume_chunks:
         return 0
 
-    vector_store = InMemoryVectorStore(embeddings)
-    vector_store.add_texts(resume_chunks)
+    vector_store = FAISS.from_texts(
+        resume_chunks,
+        embeddings,
+        distance_strategy=DistanceStrategy.MAX_INNER_PRODUCT
+    )
 
     # 2. Chunk job description into requirement snippets
     jd_chunks = chunk_text(jd_text, chunk_size=200, chunk_overlap=20)
