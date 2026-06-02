@@ -2,9 +2,17 @@ import streamlit as st
 import tempfile
 import requests
 
-from utils.parser import extract_resume_text
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_core.messages import HumanMessage
+from utils.parser import extract_resume_text, chunk_text
 from utils.ats_score import calculate_ats_score
 from utils.llm_analyzer import analyze_resume
+from utils.openrouter_llm import ChatOpenRouter
+
+@st.cache_resource
+def get_embeddings():
+    return HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
 # =========================================================
 # PAGE CONFIG
@@ -453,6 +461,24 @@ if "resume_text" not in st.session_state:
 if "job_description" not in st.session_state:
     st.session_state.job_description = ""
 
+if "analysis_generated" not in st.session_state:
+    st.session_state.analysis_generated = False
+
+if "ats_score" not in st.session_state:
+    st.session_state.ats_score = 0
+
+if "analysis" not in st.session_state:
+    st.session_state.analysis = ""
+
+if "vector_store" not in st.session_state:
+    st.session_state.vector_store = None
+
+if "assistant_question" not in st.session_state:
+    st.session_state.assistant_question = ""
+
+if "assistant_answer" not in st.session_state:
+    st.session_state.assistant_answer = ""
+
 # =========================================================
 # ANALYZE BUTTON
 # =========================================================
@@ -470,7 +496,7 @@ if st.button("Generate Analysis"):
 
     else:
 
-        with st.spinner("Analyzing Resume..."):
+        with st.spinner("Analyzing Resume using RAG..."):
 
             # =========================================================
             # SAVE TEMP FILE
@@ -495,146 +521,183 @@ if st.button("Generate Analysis"):
             st.session_state.job_description = job_description
 
             # =========================================================
-            # ATS SCORE
+            # LOAD EMBEDDINGS & INDEX CHUNKS
+            # =========================================================
+            embeddings = get_embeddings()
+            resume_chunks = chunk_text(resume_text, chunk_size=400, chunk_overlap=40)
+            
+            vector_store = InMemoryVectorStore(embeddings)
+            if resume_chunks:
+                vector_store.add_texts(resume_chunks)
+            st.session_state.vector_store = vector_store
+
+            # =========================================================
+            # ATS SCORE (RAG)
             # =========================================================
 
             ats_score = calculate_ats_score(
                 resume_text,
-                job_description
+                job_description,
+                embeddings=embeddings
             )
+            st.session_state.ats_score = ats_score
 
             # =========================================================
-            # AI ANALYSIS
+            # AI ANALYSIS (RAG)
             # =========================================================
 
             analysis = analyze_resume(
                 resume_text,
                 job_description,
-                api_key
+                api_key,
+                embeddings=embeddings
+            )
+            st.session_state.analysis = analysis
+            st.session_state.analysis_generated = True
+
+            # Reset chat assistant history for new analysis
+            st.session_state.assistant_question = ""
+            st.session_state.assistant_answer = ""
+
+# =========================================================
+# DISPLAY RESULTS
+# =========================================================
+
+if st.session_state.analysis_generated:
+
+    # =========================================================
+    # TABS
+    # =========================================================
+
+    tab1, tab2 = st.tabs([
+        "Analysis Report",
+        "Resume Assistant"
+    ])
+
+    # =========================================================
+    # TAB 1 — ANALYSIS REPORT
+    # =========================================================
+
+    with tab1:
+
+        ats_score = st.session_state.ats_score
+        analysis = st.session_state.analysis
+
+        # ---------------------------------------------------------
+        # SCORE STATUS
+        # ---------------------------------------------------------
+
+        if ats_score >= 80:
+            score_label = "Strong Match"
+            score_color = "green"
+
+        elif ats_score >= 60:
+            score_label = "Moderate Match"
+            score_color = "orange"
+
+        else:
+            score_label = "Needs Improvement"
+            score_color = "red"
+
+        # ---------------------------------------------------------
+        # TOP SECTION
+        # ---------------------------------------------------------
+
+        col1, col2 = st.columns([1.2, 2])
+
+        with col1:
+
+            st.metric(
+                label="ATS Compatibility Score",
+                value=f"{ats_score}%"
             )
 
-        # =========================================================
-        # TABS
-        # =========================================================
+            st.progress(
+                int(ats_score)
+            )
 
-        tab1, tab2 = st.tabs([
-            "Analysis Report",
-            "Resume Assistant"
-        ])
+            st.markdown(
+                f"### :{score_color}[{score_label}]"
+            )
 
-        # =========================================================
-        # TAB 1 — ANALYSIS REPORT
-        # =========================================================
+        with col2:
 
-        with tab1:
-
-            # ---------------------------------------------------------
-            # SCORE STATUS
-            # ---------------------------------------------------------
-
-            if ats_score >= 80:
-                score_label = "Strong Match"
-                score_color = "green"
-
-            elif ats_score >= 60:
-                score_label = "Moderate Match"
-                score_color = "orange"
-
-            else:
-                score_label = "Needs Improvement"
-                score_color = "red"
-
-            # ---------------------------------------------------------
-            # TOP SECTION
-            # ---------------------------------------------------------
-
-            col1, col2 = st.columns([1.2, 2])
-
-            with col1:
-
-                st.metric(
-                    label="ATS Compatibility Score",
-                    value=f"{ats_score}%"
-                )
-
-                st.progress(
-                    int(ats_score)
-                )
-
-                st.markdown(
-                    f"### :{score_color}[{score_label}]"
-                )
-
-            with col2:
-
-                st.info("""
-This ATS score is calculated using semantic similarity between the resume and job description using transformer embeddings and AI-powered analysis.
+            st.info("""
+This ATS score is calculated using semantic similarity between the resume and job description.
 """)
 
-            st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("<br>", unsafe_allow_html=True)
 
-            # ---------------------------------------------------------
-            # QUICK INSIGHTS
-            # ---------------------------------------------------------
+        # ---------------------------------------------------------
+        # QUICK INSIGHTS
+        # ---------------------------------------------------------
 
-            insight1, insight2, insight3 = st.columns(3)
+        insight1, insight2, insight3 = st.columns(3)
 
-            with insight1:
-
-                with st.container(border=True):
-
-                    st.markdown("**MATCH TYPE**")
-                    st.markdown("Semantic Similarity")
-
-            with insight2:
-
-                with st.container(border=True):
-
-                    st.markdown("**OPTIMIZATION**")
-                    st.markdown("AI-Enhanced")
-
-            with insight3:
-
-                with st.container(border=True):
-
-                    st.markdown("**ENGINE**")
-                    st.markdown("OpenRouter AI")
-
-            st.markdown("<br>", unsafe_allow_html=True)
-
-            # ---------------------------------------------------------
-            # ANALYSIS SECTION
-            # ---------------------------------------------------------
+        with insight1:
 
             with st.container(border=True):
 
-                st.markdown("#### Analysis Report")
-                st.markdown("<hr style='border:none;border-top:1px solid #B8CCE8;margin:12px 0 20px'>", unsafe_allow_html=True)
-                st.markdown(analysis)
+                st.markdown("**MATCH TYPE**")
+                st.markdown("Semantic Similarity (RAG)")
 
-        # =========================================================
-        # TAB 2 — CHAT ASSISTANT
-        # =========================================================
+        with insight2:
 
-        with tab2:
+            with st.container(border=True):
 
-            st.markdown("#### Ask the Resume Assistant")
+                st.markdown("**OPTIMIZATION**")
+                st.markdown("AI-Enhanced RAG")
 
-            user_question = st.text_input(
-                "Ask anything about your resume"
-            )
+        with insight3:
 
-            if st.button("Ask Assistant"):
+            with st.container(border=True):
 
-                if user_question:
+                st.markdown("**ENGINE**")
+                st.markdown("OpenRouter AI")
 
-                    prompt = f"""
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # ---------------------------------------------------------
+        # ANALYSIS SECTION
+        # ---------------------------------------------------------
+
+        with st.container(border=True):
+
+            st.markdown("#### Analysis Report")
+            st.markdown("<hr style='border:none;border-top:1px solid #B8CCE8;margin:12px 0 20px'>", unsafe_allow_html=True)
+            st.markdown(analysis)
+
+    # =========================================================
+    # TAB 2 — CHAT ASSISTANT
+    # =========================================================
+
+    with tab2:
+
+        st.markdown("#### Ask the Resume Assistant")
+
+        user_question = st.text_input(
+            "Ask anything about your resume",
+            key="user_question_input"
+        )
+
+        if st.button("Ask Assistant"):
+
+            if user_question:
+
+                if st.session_state.vector_store is not None:
+                    with st.spinner("Searching resume and generating answer..."):
+                        # RAG: Retrieve context from vector store
+                        results = st.session_state.vector_store.similarity_search(user_question, k=3)
+                        context = "\n---\n".join(doc.page_content for doc in results)
+
+                        prompt = f"""
 You are a professional AI career assistant.
 
-Answer the user's question based on the resume and job description.
+Answer the user's question based on the retrieved resume context and the job description.
+If the answer cannot be found in the context, use your general knowledge but clearly state that it is not explicitly mentioned in the resume.
 
-RESUME:
-{st.session_state.resume_text}
+RETRIEVED RESUME CONTEXT:
+{context}
 
 JOB DESCRIPTION:
 {st.session_state.job_description}
@@ -643,57 +706,34 @@ QUESTION:
 {user_question}
 """
 
-                    headers = {
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": "http://localhost:8501",
-                        "X-Title": "ResumeSync"
-                    }
+                        try:
+                            llm = ChatOpenRouter(
+                                api_key=api_key,
+                                model_name="openai/gpt-oss-20b:free"
+                            )
+                            response = llm.invoke([HumanMessage(content=prompt)])
+                            answer = response.content
 
-                    payload = {
-                        "model": "openai/gpt-oss-20b:free",
-                        "messages": [
-                            {
-                                "role": "user",
-                                "content": prompt
-                            }
-                        ]
-                    }
+                            # Update session state to display persistence
+                            st.session_state.assistant_question = user_question
+                            st.session_state.assistant_answer = answer
+                        except Exception as e:
+                            st.error(f"Error answering question: {str(e)}")
+                else:
+                    st.warning("Vector store is not initialized. Please click Generate Analysis first.")
 
-                    response = requests.post(
-                        "https://openrouter.ai/api/v1/chat/completions",
-                        headers=headers,
-                        json=payload
-                    )
-
-                    result = response.json()
-
-                    if "choices" not in result:
-
-                        error_message = result.get(
-                            "error",
-                            {}
-                        ).get(
-                            "message",
-                            "Unknown OpenRouter Error"
-                        )
-
-                        st.error(error_message)
-
-                    else:
-
-                        answer = result["choices"][0]["message"]["content"]
-
-                        st.markdown(f"""
+        # Render chat assistant results if available
+        if st.session_state.assistant_answer:
+            st.markdown(f"""
 <div class="chat-box">
 <strong>Question</strong><br><br>
-{user_question}
+{st.session_state.assistant_question}
 </div>
 """, unsafe_allow_html=True)
 
-                        st.markdown(f"""
+            st.markdown(f"""
 <div class="chat-box">
 <strong>Assistant</strong><br><br>
-{answer}
+{st.session_state.assistant_answer}
 </div>
 """, unsafe_allow_html=True)

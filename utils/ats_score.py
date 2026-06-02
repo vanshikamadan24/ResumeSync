@@ -1,44 +1,51 @@
-from sentence_transformers import SentenceTransformer
-from sklearn.metrics.pairwise import cosine_similarity
+import numpy as np
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_core.vectorstores import InMemoryVectorStore
+from utils.parser import chunk_text
 
 # ---------------------------------------------------------
-# LOAD MODEL
-# ---------------------------------------------------------
-
-model = SentenceTransformer(
-    "all-MiniLM-L6-v2"
-)
-
-# ---------------------------------------------------------
-# ATS SCORE FUNCTION
+# RAG-BASED ATS SCORE FUNCTION
 # ---------------------------------------------------------
 
 def calculate_ats_score(
     resume_text,
-    jd_text
+    jd_text,
+    embeddings=None
 ):
+    if embeddings is None:
+        embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
-    # Generate embeddings
+    # 1. Chunk resume and index in InMemoryVectorStore
+    resume_chunks = chunk_text(resume_text, chunk_size=400, chunk_overlap=40)
+    if not resume_chunks:
+        return 0
 
-    resume_embedding = model.encode(
-        resume_text
-    )
+    vector_store = InMemoryVectorStore(embeddings)
+    vector_store.add_texts(resume_chunks)
 
-    jd_embedding = model.encode(
-        jd_text
-    )
+    # 2. Chunk job description into requirement snippets
+    jd_chunks = chunk_text(jd_text, chunk_size=200, chunk_overlap=20)
+    if not jd_chunks:
+        return 0
 
-    # Calculate semantic similarity
+    # 3. For each JD requirement, find the best matching resume chunk and score
+    scores = []
+    for jd_chunk in jd_chunks:
+        results = vector_store.similarity_search_with_score(jd_chunk, k=1)
+        if results:
+            doc, similarity = results[0]
+            # Clip similarity between 0 and 1
+            similarity = max(0.0, min(1.0, similarity))
+            scores.append(similarity)
+    
+    if not scores:
+        return 0
 
-    similarity = cosine_similarity(
-        [resume_embedding],
-        [jd_embedding]
-    )[0][0]
-
-    # Convert to percentage
-
-    ats_score = similarity * 100
+    # Calculate average similarity score
+    avg_similarity = np.mean(scores)
+    
+    # Scale score to percentage
+    ats_score = avg_similarity * 100
 
     # Return rounded integer score
-
     return round(ats_score)
