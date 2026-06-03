@@ -5,10 +5,14 @@ from langchain_core.messages import HumanMessage
 from utils.parser import chunk_text
 from utils.prompts import rag_analysis_prompt
 from utils.openrouter_llm import ChatOpenRouter
+from utils.reranker import rerank_documents, get_default_cross_encoder
 
-def analyze_resume(resume_text, jd_text, api_key, embeddings=None):
+def analyze_resume(resume_text, jd_text, api_key, embeddings=None, cross_encoder=None, model_name="google/gemini-2.5-flash"):
     if embeddings is None:
         embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+        
+    if cross_encoder is None:
+        cross_encoder = get_default_cross_encoder()
 
     # 1. Chunk resume and index in FAISS
     resume_chunks = chunk_text(resume_text, chunk_size=400, chunk_overlap=40)
@@ -26,32 +30,82 @@ def analyze_resume(resume_text, jd_text, api_key, embeddings=None):
     if not jd_chunks:
         return "Job description is empty."
 
-    # 3. Retrieve relevant chunks from resume for each JD requirement
+    # 3. Retrieve and re-rank relevant chunks from resume for each JD requirement
     retrieved_docs = []
     seen_contents = set()
     for jd_chunk in jd_chunks:
-        results = vector_store.similarity_search(jd_chunk, k=1)
-        for doc in results:
-            if doc.page_content not in seen_contents:
-                seen_contents.add(doc.page_content)
-                retrieved_docs.append(doc.page_content)
+        # Get top 5 candidates
+        candidates = vector_store.similarity_search(jd_chunk, k=5)
+        if candidates:
+            # Re-rank and take top 2
+            ranked_results = rerank_documents(
+                query=jd_chunk,
+                documents=candidates,
+                cross_encoder=cross_encoder,
+                top_n=2
+            )
+            for doc, score in ranked_results:
+                # Deduplicate by content
+                if doc.page_content not in seen_contents:
+                    seen_contents.add(doc.page_content)
+                    retrieved_docs.append(doc.page_content)
 
     # Combine retrieved chunks into context
     context = "\n---\n".join(retrieved_docs)
 
     # 4. Construct prompt and call ChatOpenRouter
     prompt_text = rag_analysis_prompt.format(
+        full_resume=resume_text,
         context=context,
         jd=jd_text
     )
 
     try:
-        # Use ChatOpenRouter with the same model as in original code
+        # Use ChatOpenRouter with the specified model
         llm = ChatOpenRouter(
             api_key=api_key,
-            model_name="openai/gpt-oss-20b:free"
+            model_name=model_name
         )
         response = llm.invoke([HumanMessage(content=prompt_text)])
-        return response.content
+        response_content = response.content.strip()
+
+        # Default values
+        ats_score = 0
+        report = response_content
+
+        # Parse score
+        import re
+        score_match = re.search(r"ATS_SCORE:\s*(\d+)", response_content, re.IGNORECASE)
+        if score_match:
+            try:
+                ats_score = int(score_match.group(1))
+                # Clean up response to get only the report
+                lines = response_content.split("\n")
+                # Remove the line containing ATS_SCORE
+                for i, line in enumerate(lines):
+                    if "ATS_SCORE" in line:
+                        lines.pop(i)
+                        break
+                # If there's a divider next, remove it too
+                if lines and (lines[0].strip() == "-----" or lines[0].strip() == "---"):
+                    lines.pop(0)
+                report = "\n".join(lines).strip()
+            except Exception:
+                pass
+        else:
+            # Fallback score if parsing fails
+            from utils.ats_score import calculate_ats_score
+            ats_score = calculate_ats_score(
+                resume_text=resume_text,
+                jd_text=jd_text,
+                embeddings=embeddings,
+                cross_encoder=cross_encoder
+            )
+
+        # Ensure score is within valid bounds
+        ats_score = min(100, max(0, ats_score))
+        return ats_score, report
+
     except Exception as e:
-        return f"Error during RAG analysis: {str(e)}"
+        return 0, f"Error during RAG analysis: {str(e)}"
+

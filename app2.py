@@ -1,6 +1,11 @@
 import streamlit as st
 import tempfile
 import requests
+import os
+from dotenv import load_dotenv
+
+# Load default environment variables
+load_dotenv()
 
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
@@ -10,10 +15,16 @@ from utils.parser import extract_resume_text, chunk_text
 from utils.ats_score import calculate_ats_score
 from utils.llm_analyzer import analyze_resume
 from utils.openrouter_llm import ChatOpenRouter
+from utils.reranker import rerank_documents
 
 @st.cache_resource
 def get_embeddings():
     return HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+
+@st.cache_resource
+def get_cross_encoder():
+    from sentence_transformers import CrossEncoder
+    return CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 # =========================================================
 # PAGE CONFIG
@@ -413,7 +424,21 @@ st.sidebar.markdown("### Settings")
 
 api_key = st.sidebar.text_input(
     "OpenRouter API Key",
+    value=os.getenv("OPENROUTER_API_KEY", ""),
     type="password"
+)
+
+model_name = st.sidebar.selectbox(
+    "Select AI Model",
+    options=[
+        "openrouter/free",
+        "google/gemini-2.5-flash",
+        "meta-llama/llama-3-8b-instruct:free",
+        "google/gemma-2-9b-it:free",
+        "openai/gpt-4o-mini",
+        "openai/gpt-oss-20b:free"
+    ],
+    index=0
 )
 
 uploaded_file = st.sidebar.file_uploader(
@@ -525,6 +550,7 @@ if st.button("Generate Analysis"):
             # LOAD EMBEDDINGS & INDEX CHUNKS
             # =========================================================
             embeddings = get_embeddings()
+            cross_encoder = get_cross_encoder()
             resume_chunks = chunk_text(resume_text, chunk_size=400, chunk_overlap=40)
             
             if resume_chunks:
@@ -538,26 +564,18 @@ if st.button("Generate Analysis"):
             st.session_state.vector_store = vector_store
 
             # =========================================================
-            # ATS SCORE (RAG)
+            # AI ANALYSIS & ATS SCORE (RAG)
             # =========================================================
 
-            ats_score = calculate_ats_score(
-                resume_text,
-                job_description,
-                embeddings=embeddings
-            )
-            st.session_state.ats_score = ats_score
-
-            # =========================================================
-            # AI ANALYSIS (RAG)
-            # =========================================================
-
-            analysis = analyze_resume(
+            ats_score, analysis = analyze_resume(
                 resume_text,
                 job_description,
                 api_key,
-                embeddings=embeddings
+                embeddings=embeddings,
+                cross_encoder=cross_encoder,
+                model_name=model_name
             )
+            st.session_state.ats_score = ats_score
             st.session_state.analysis = analysis
             st.session_state.analysis_generated = True
 
@@ -692,17 +710,26 @@ This ATS score is calculated using semantic similarity between the resume and jo
 
                 if st.session_state.vector_store is not None:
                     with st.spinner("Searching resume and generating answer..."):
-                        # RAG: Retrieve context from vector store
-                        results = st.session_state.vector_store.similarity_search(user_question, k=3)
-                        context = "\n---\n".join(doc.page_content for doc in results)
+                        # RAG: Retrieve candidate chunks (k=10) and re-rank with Cross-Encoder (top_n=3)
+                        cross_encoder = get_cross_encoder()
+                        candidates = st.session_state.vector_store.similarity_search(user_question, k=10)
+                        ranked_results = rerank_documents(
+                            query=user_question,
+                            documents=candidates,
+                            cross_encoder=cross_encoder,
+                            top_n=3
+                        )
+                        context = "\n---\n".join(doc.page_content for doc, score in ranked_results)
 
                         prompt = f"""
 You are a professional AI career assistant.
 
-Answer the user's question based on the retrieved resume context and the job description.
-If the answer cannot be found in the context, use your general knowledge but clearly state that it is not explicitly mentioned in the resume.
+Answer the user's question based on the candidate's full resume text, the retrieved semantically relevant sections, and the job description.
 
-RETRIEVED RESUME CONTEXT:
+CANDIDATE'S FULL RESUME:
+{st.session_state.resume_text}
+
+RETRIEVED RESUME SECTIONS (SEMANTICALLY RELEVANT):
 {context}
 
 JOB DESCRIPTION:
@@ -710,12 +737,17 @@ JOB DESCRIPTION:
 
 QUESTION:
 {user_question}
+
+Rules:
+- Be highly accurate. Use the full resume text to answer questions about the candidate's background, education, experience, skills, and projects.
+- If the information is not present in the full resume, state that clearly, but you may offer general career advice if relevant to the question.
+- Do not make up or hallucinate any details not present in the resume.
 """
 
                         try:
                             llm = ChatOpenRouter(
                                 api_key=api_key,
-                                model_name="openai/gpt-oss-20b:free"
+                                model_name=model_name
                             )
                             response = llm.invoke([HumanMessage(content=prompt)])
                             answer = response.content
