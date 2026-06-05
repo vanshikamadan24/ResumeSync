@@ -11,7 +11,7 @@ from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_core.messages import HumanMessage
-from utils.parser import extract_resume_text, chunk_text
+from utils.parser import extract_resume_text, extract_text_from_file, chunk_text
 from utils.ats_score import calculate_ats_score
 from utils.llm_analyzer import analyze_resume
 from utils.openrouter_llm import ChatOpenRouter
@@ -463,7 +463,7 @@ st.markdown("""
 <div class="hero-eyebrow">Resume Intelligence</div>
 <div class="hero-title">Resume Analysis<br><em>Made Simple.</em></div>
 <div class="hero-subtitle">
-Paste a job description, upload your resume, and get a semantic ATS score with AI-powered suggestions to help you stand out.
+Upload a job description, upload your resume, and get a semantic ATS score with AI-powered suggestions to help you stand out.
 </div>
 <div class="hero-divider"></div>
 """, unsafe_allow_html=True)
@@ -472,9 +472,9 @@ Paste a job description, upload your resume, and get a semantic ATS score with A
 # JOB DESCRIPTION
 # =========================================================
 
-job_description = st.text_area(
-    "Paste Job Description",
-    height=250
+uploaded_jd = st.file_uploader(
+    "Upload Job Description (PDF or TXT)",
+    type=["pdf", "txt"]
 )
 
 # =========================================================
@@ -517,34 +517,51 @@ if st.button("Generate Analysis"):
     elif not uploaded_file:
         st.warning("Please upload a resume PDF.")
 
-    elif not job_description:
-        st.warning("Please paste a job description.")
+    elif not uploaded_jd:
+        st.warning("Please upload a job description (PDF or TXT).")
 
     else:
 
         with st.spinner("Analyzing Resume using RAG..."):
 
             # =========================================================
-            # SAVE TEMP FILE
+            # SAVE TEMP FILES
             # =========================================================
 
             with tempfile.NamedTemporaryFile(
                 delete=False,
                 suffix=".pdf"
             ) as tmp_file:
-
                 tmp_file.write(uploaded_file.read())
-
                 pdf_path = tmp_file.name
 
-            # =========================================================
-            # EXTRACT RESUME TEXT
-            # =========================================================
+            jd_suffix = ".pdf" if uploaded_jd.name.lower().endswith(".pdf") else ".txt"
+            with tempfile.NamedTemporaryFile(
+                delete=False,
+                suffix=jd_suffix
+            ) as tmp_jd_file:
+                tmp_jd_file.write(uploaded_jd.read())
+                jd_path = tmp_jd_file.name
 
-            resume_text = extract_resume_text(pdf_path)
+            try:
+                # =========================================================
+                # EXTRACT RESUME & JD TEXT
+                # =========================================================
+                resume_text = extract_resume_text(pdf_path)
+                job_description = extract_text_from_file(jd_path)
 
-            st.session_state.resume_text = resume_text
-            st.session_state.job_description = job_description
+                st.session_state.resume_text = resume_text
+                st.session_state.job_description = job_description
+            finally:
+                # Clean up temporary files
+                try:
+                    os.remove(pdf_path)
+                except Exception:
+                    pass
+                try:
+                    os.remove(jd_path)
+                except Exception:
+                    pass
 
             # =========================================================
             # LOAD EMBEDDINGS & INDEX CHUNKS
@@ -588,6 +605,13 @@ if st.button("Generate Analysis"):
 # =========================================================
 
 if st.session_state.analysis_generated:
+
+    # =========================================================
+    # VIEW PARSED JOB DESCRIPTION
+    # =========================================================
+    if st.session_state.job_description:
+        with st.expander("View Uploaded Job Description"):
+            st.text(st.session_state.job_description)
 
     # =========================================================
     # TABS

@@ -9,6 +9,17 @@ def extract_resume_text(pdf_path):
 
     return text
 
+def extract_text_from_file(file_path):
+    if file_path.lower().endswith(".pdf"):
+        loader = PyPDFLoader(file_path)
+        docs = loader.load()
+        return "\n".join(doc.page_content for doc in docs)
+    elif file_path.lower().endswith(".txt"):
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
+    else:
+        raise ValueError("Unsupported file format. Please upload a PDF or TXT file.")
+
 def chunk_text(text, chunk_size=500, chunk_overlap=50):
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
@@ -16,4 +27,5 @@ def chunk_text(text, chunk_size=500, chunk_overlap=50):
         separators=["\n\n", "\n", " • ", " - ", " * ", " ", ""]
     )
     return splitter.split_text(text)
+
 
