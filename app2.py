@@ -746,7 +746,7 @@ This ATS score is calculated using semantic similarity between the resume and jo
                         context = "\n---\n".join(doc.page_content for doc, score in ranked_results)
 
                         prompt = f"""
-You are a professional AI career assistant.
+You are a professional AI Resume Assistant.
 
 Answer the user's question based on the candidate's full resume text, the retrieved semantically relevant sections, and the job description.
 
@@ -763,8 +763,9 @@ QUESTION:
 {user_question}
 
 Rules:
-- Be highly accurate. Use the full resume text to answer questions about the candidate's background, education, experience, skills, and projects.
-- If the information is not present in the full resume, state that clearly, but you may offer general career advice if relevant to the question.
+- You are strictly restricted to answering questions about the candidate's resume, their background, experience, education, skills, projects, and suitability for the job description.
+- Do NOT answer general knowledge, off-topic, or unrelated questions (e.g. "what is the capital of India", general programming questions, storytelling, math puzzles, etc.).
+- If the question is not related to the candidate's resume or career profile, reply politely stating: "I am sorry, but as a dedicated Resume Assistant, I can only answer questions directly related to this candidate's resume and qualifications."
 - Do not make up or hallucinate any details not present in the resume.
 """
 
