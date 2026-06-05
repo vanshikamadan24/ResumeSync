@@ -550,6 +550,21 @@ if st.button("Generate Analysis"):
                 resume_text = extract_resume_text(pdf_path)
                 job_description = extract_text_from_file(jd_path)
 
+                # =========================================================
+                # VALIDATE DOCUMENT TYPES
+                # =========================================================
+                from utils.llm_analyzer import classify_document
+
+                is_resume = classify_document(resume_text, "resume", api_key, model_name)
+                if not is_resume:
+                    st.error("The uploaded resume does not appear to be a valid resume or CV. Please upload a suitable resume document.")
+                    st.stop()
+
+                is_jd = classify_document(job_description, "job description", api_key, model_name)
+                if not is_jd:
+                    st.error("The uploaded job description does not appear to be a valid job description. Please upload a suitable job description document.")
+                    st.stop()
+
                 st.session_state.resume_text = resume_text
                 st.session_state.job_description = job_description
             finally:

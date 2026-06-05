@@ -109,3 +109,43 @@ def analyze_resume(resume_text, jd_text, api_key, embeddings=None, cross_encoder
     except Exception as e:
         return 0, f"Error during RAG analysis: {str(e)}"
 
+
+def classify_document(text, expected_type, api_key, model_name="google/gemini-2.5-flash"):
+    """
+    Classifies if the text represents a 'resume' or a 'job description'.
+    Returns True if it matches the expected type, False otherwise.
+    """
+    sample = text[:2000].strip()
+    if not sample:
+        return False
+
+    if expected_type == "resume":
+        prompt = f"""Analyze the following text and determine if it represents a professional resume, CV (Curriculum Vitae), or candidate profile.
+Respond with ONLY the word 'YES' if it is a resume/CV/profile, or 'NO' if it is any other type of document (e.g. general article, recipe, code file, book, job description, etc.).
+
+TEXT:
+{sample}
+
+Response:"""
+    else:  # job description
+        prompt = f"""Analyze the following text and determine if it represents a job description, job posting, or candidate role requirements.
+Respond with ONLY the word 'YES' if it is a job description/posting/requirements list, or 'NO' if it is any other type of document (e.g. general article, recipe, resume, CV, book, etc.).
+
+TEXT:
+{sample}
+
+Response:"""
+
+    try:
+        llm = ChatOpenRouter(
+            api_key=api_key,
+            model_name=model_name
+        )
+        response = llm.invoke([HumanMessage(content=prompt)])
+        result = response.content.strip().upper()
+        return "YES" in result
+    except Exception as e:
+        # Fallback to True if classification API fails to avoid blocking the user flow
+        return True
+
+
